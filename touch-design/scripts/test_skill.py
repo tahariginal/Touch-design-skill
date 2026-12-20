@@ -3,10 +3,10 @@
 
     python3 touch-design/scripts/test_skill.py
 
-It checks that the skill is well formed: the frontmatter, every relative link and #anchor in the guides,
-the files the guides name, the options the guides use against the code, and that the JavaScript parses.
+Checks that the skill is well formed: frontmatter, relative links and #anchors,
+referenced files, exports and documented defaults across all three engines, and JS syntax.
 
-To also run the demo page in hidden Chrome (about a minute, needs Playwright):
+To also run the real browser behaviour tests and demo checks (needs Playwright in ~/.cache/touch-design):
 
     TOUCH_E2E=1 python3 touch-design/scripts/test_skill.py
 """
@@ -23,6 +23,7 @@ MAIN = SKILL / "SKILL.md"
 DOCS = [MAIN, *sorted((SKILL / "references").glob("*.md"))]
 ENGINE = SKILL / "assets/touch-engine.js"
 TRACKER = SKILL / "assets/blob-tracker.js"
+POINTS = SKILL / "assets/touch-points.js"
 DEMO = SKILL / "assets/demo.html"
 
 
@@ -56,19 +57,24 @@ class Frontmatter(unittest.TestCase):
         self.assertEqual(fm.get("name"), SKILL.name, "name must match the folder")
         self.assertRegex(fm["name"], r"^[a-z0-9-]{1,64}$")
         d = fm.get("description", "")
-        self.assertTrue(50 < len(d) <= 1024, f"description is {len(d)} characters")
+        self.assertTrue(50 < len(d) <= 550, f"description is {len(d)} characters (keep concise for skill budget)")
         self.assertNotRegex(d, r"[<>]", "no angle brackets in the description")
-        for word in ("satisf", "blob tracking"):
+        for word in ("satisf", "blob tracking", "touchdesigner", "zid chi trick"):
             self.assertIn(word, d.lower())
+        # Darija triggers appear early in the description.
+        self.assertLess(d.lower().index("zid chi trick"), 120)
 
     def test_main_stays_short(self):
         self.assertLess(len(read(MAIN).splitlines()), 500, "keep SKILL.md under 500 lines; move detail to references/")
 
-    def test_unslop_is_the_last_step(self):
+    def test_rules_and_last_step(self):
         text = read(MAIN)
-        self.assertIn("## Last step: call unslop", text)
+        self.assertIn("wait for GO", text)
+        self.assertIn("expo-animation", text)
+        self.assertIn("## First: should this move at all?", text)
+        self.assertIn("## Last step: polish with unslop", text)
         last_heading = re.findall(r"^## (.+)$", text, re.M)[-1]
-        self.assertEqual(last_heading, "Last step: call unslop")
+        self.assertEqual(last_heading, "Last step: polish with unslop")
 
 
 class Links(unittest.TestCase):
@@ -105,16 +111,21 @@ class Code(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node is not installed")
-        for f in [ENGINE, TRACKER, SCRIPTS / "touch_check.mjs"]:
+        js_files = [
+            ENGINE, TRACKER, POINTS,
+            SCRIPTS / "browser.mjs", SCRIPTS / "touch_check.mjs", SCRIPTS / "test_behaviour.mjs",
+        ]
+        for f in js_files:
             r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f"{f.name}: {r.stderr}")
 
     def test_exports_the_guides_use(self):
-        engine, tracker = read(ENGINE), read(TRACKER)
-        for name in ("createTouch", "startScrubs", "clamp", "smooth", "win", "damp"):
+        engine, tracker, points = read(ENGINE), read(TRACKER), read(POINTS)
+        for name in ("createTouch", "createDrag", "startScrubs", "clamp", "smooth", "win", "damp", "stepSpring"):
             self.assertRegex(engine, rf"export (const|function) {name}\b")
         for name in ("createBlobTracker", "trackElements"):
             self.assertRegex(tracker, rf"export function {name}\b")
+        self.assertRegex(points, r"export function createPointField\b")
 
     def test_tracker_options_in_the_guide_exist(self):
         guide, tracker = read(SKILL / "references/blob-tracking.md"), read(TRACKER)
@@ -122,23 +133,43 @@ class Code(unittest.TestCase):
         for opt in re.findall(r"^\s*(\w+):", block, re.M):
             self.assertRegex(tracker, rf"o\.{opt}\b", f"the guide uses option {opt}, which the tracker doesn't read")
 
+    def test_points_options_in_the_guide_exist(self):
+        guide, points = read(SKILL / "references/touchdesigner-looks.md"), read(POINTS)
+        block = re.search(r"createPointField\(\{(.*?)\}\);", guide, re.S).group(1)
+        for opt in re.findall(r"^\s*(\w+):", block, re.M):
+            self.assertRegex(points, rf"o\.{opt}\b", f"the guide uses option {opt}, which touch-points doesn't read")
+
     def test_documented_defaults_match_the_code(self):
-        tracker = read(TRACKER)
-        for opt, value in re.findall(r"^//   (\w+)\s.*\[([\d.]+)\]\s*$", tracker, re.M):
-            self.assertRegex(tracker, rf"o\.{opt} \?\? {re.escape(value)}\b|o\.{opt} \|\| {re.escape(value)}\b",
-                             f"{opt}: the header says {value}, the code differs")
+        for src in (TRACKER, POINTS):
+            text = read(src)
+            for opt, value in re.findall(r"^//   (\w+)\s.*\[([\d.]+)\]\s*$", text, re.M):
+                self.assertRegex(
+                    text,
+                    rf"o\.{opt} \?\? {re.escape(value)}\b|o\.{opt} \|\| {re.escape(value)}\b",
+                    f"{src.name} {opt}: the header says {value}, the code differs",
+                )
 
     def test_satisfaction_values_in_the_engine(self):
         engine = read(ENGINE)
-        for snippet in ("0.88", "0.05", "Math.pow(0.965, dt)", "Math.min(50,", "clamp(ms / 16.67, 0.5, 2.2)"):
+        for snippet in ("0.88", "stepSpring", "Math.pow(0.95, dt)", "Math.min(50,", "clamp(ms / 16.67, 0.05, 2.2)"):
             self.assertIn(snippet, engine)
 
+    def test_scripts_resolve_symlinks(self):
+        for f in (SCRIPTS / "browser.mjs", SCRIPTS / "test_behaviour.mjs"):
+            self.assertIn("realpathSync", read(f), f"{f.name} should resolve symlinks with realpathSync")
 
-@unittest.skipUnless(os.environ.get("TOUCH_E2E"), "set TOUCH_E2E=1 to run the demo in hidden Chrome")
+
+@unittest.skipUnless(os.environ.get("TOUCH_E2E"), "set TOUCH_E2E=1 to run browser tests and demo check")
 class EndToEnd(unittest.TestCase):
+    def test_behaviour_suite_passes(self):
+        r = subprocess.run(["node", str(SCRIPTS / "test_behaviour.mjs")], capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
+
     def test_demo_passes_touch_check(self):
-        r = subprocess.run(["node", str(SCRIPTS / "touch_check.mjs"), str(DEMO), "--at", "#work", "--dead", "#ledger"],
-                           capture_output=True, text=True, timeout=600)
+        r = subprocess.run(
+            ["node", str(SCRIPTS / "touch_check.mjs"), str(DEMO), "--at", "#work", "--dead", "#ledger"],
+            capture_output=True, text=True, timeout=600,
+        )
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
         self.assertIn("RESULT: PASS", r.stdout)
 

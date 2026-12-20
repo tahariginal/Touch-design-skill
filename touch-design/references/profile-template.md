@@ -10,31 +10,32 @@ The `touch-design` skill reads this before every touch. Values in code win over 
 
 ## The material
 
-- **In one line:** <for example: "thin lines, dots and one yellow, like a drawing office">
+- **In one line:** <for example: "graphite ground, warm off-white ink, hairlines and one calm blue accent">
 - **Accent:** `<token>` = <value> (dark) / <value> (light)
 - **Ink and paper:** `<token>`, `<token>`
 - **Line weight:** <for example 1.25 px, scaled by rem>
 - **Type:** display `<font>`, body `<font>`, labels `<mono font>`. Variable axes: <none / wdth / wght>
 - **Corners:** <square / radius token>
-- **Themes:** <dark only / dark and light. How light differs, on purpose>
+- **Themes:** <dark only / dark and light. How light differs on purpose (ink on paper, never inverted)>
 
 ## Motion values
 
 | Name | Value | Where it's defined |
 |---|---|---|
 | Ease | `cubic-bezier(.2,.7,.2,1)` | `<file>` |
-| Reveal | 700 ms, 22 px, 70 ms stagger | |
-| Hover | 160 to 280 ms | |
-| Press | 90 ms down, spring back | |
+| Reveal | 700 ms, 22 px, 70 ms stagger (`.js .rv`) | |
+| Hover | 160 to 220 ms (fine pointer only) | |
+| Press | 90 ms down, 180 ms up | |
 | Damping (scroll) | 0.88 | |
 | Damping (cursor) | 0.80 | |
-| Spring | 0.05 / 0.88 per 60 Hz step | |
+| Spring | omega 16, zeta 0.72 (continuous-time) | |
+| Drag coast | decay 4.2, rubberBand 120 px | |
 
 ## Stack and hooks
 
-- **Stack:** <for example Next.js + Tailwind / Expo + Reanimated / a single HTML file>
+- **Stack:** <for example Next.js + Tailwind / Expo (`expo-animation`) / a single HTML file>
 - **Where motion code lives:** <file or folder>
-- **How engines start and stop:** <for example a hook per section, a `start…()` method returning `{ setTheme, destroy }`>
+- **How engines start and stop:** <for example a hook per section returning `{ setTheme, destroy }`>
 - **How to run it locally:** <command and URL>
 - **Tests to run:** <commands>
 
@@ -44,7 +45,7 @@ The `touch-design` skill reads this before every touch. Values in code win over 
 |---|---|---|---|---|---|
 | | | | | | |
 
-**Across the whole UI:** <theme switch, glide, reveals, cursor or tracking layer>
+**Across the whole UI:** <theme switch, glide, reveals, cursor, blob tracking or point-field layer>
 
 ## Where there is room
 
@@ -52,7 +53,7 @@ The `touch-design` skill reads this before every touch. Values in code win over 
 
 ## Rules for this project
 
-- <for example: "no real website code until the client approves", "every photo needs a licence and a credit", "French copy is a placeholder to validate">
+- <for example: "plan and wait for GO first", "quiet look: no glass, gradients, glow or yellow tags", "every photo needs a licence and credit">
 
 ## Log
 

@@ -1,15 +1,15 @@
 # Blob tracking
 
-Read this before you add tracking boxes to anything. Blob tracking finds regions (bright, moving, a colour, or chosen elements), draws a box around each one, labels it, links it to the others, and follows it from frame to frame. Its look comes from computer-vision debug views: thin boxes, corner brackets, crosshairs, coordinates, linking paths.
+Read this before you add tracking boxes to anything. Blob tracking finds regions (bright, dark, moving, a colour, or chosen elements), draws a box around each one, labels it, links it to the others, and follows it from frame to frame. Its look comes from computer-vision debug views: thin boxes, corner brackets, crosshairs, coordinates, linking paths.
 
-The code is [blob-tracker.js](../assets/blob-tracker.js). [demo.html](../assets/demo.html) runs it on a live canvas source.
+The code is [blob-tracker.js](../assets/blob-tracker.js). [demo.html](../assets/demo.html) runs it on a live canvas source and on DOM cards.
 
 ## Contents
 
 - [When it fits](#when-it-fits)
 - [Three sources](#three-sources)
 - [The pipeline](#the-pipeline)
-- [Tracking: keeping IDs](#tracking-keeping-ids)
+- [Tracking: keeping IDs and zero lag](#tracking-keeping-ids-and-zero-lag)
 - [The look](#the-look)
 - [The feel](#the-feel)
 - [Using blob-tracker.js](#using-blob-trackerjs)
@@ -25,7 +25,7 @@ Run the paste test first. Blob tracking earns its place when the section is abou
 - seeing, scanning, detecting, inspecting, measuring
 - cameras, vision AI, security, quality control, sport analysis, logistics, fleets, maps
 - data that moves: live events, sensors, markets, traffic
-- a product whose real media has meaningful bright or moving parts (sparks, lights, players, vehicles)
+- a product whose real media has meaningful bright, dark or moving parts (sparks, lights, players, vehicles)
 
 It fails the paste test on a page about something else, as a background for its own sake, or on top of text the visitor is trying to read.
 
@@ -39,7 +39,7 @@ Good "because" lines:
 
 | Source | What gets tracked | Best for |
 |---|---|---|
-| **Media** | Bright, moving or keyed regions in a video, image or canvas | A hero video, a product clip, a live scene |
+| **Media** | Bright, dark, moving or keyed regions in a video, image or canvas | A hero video, a product clip, a live scene |
 | **The hand** | The cursor or a finger, as one blob with its own box | Any page, as a small extra on top of the others |
 | **Elements** | Chosen DOM elements (`[data-track]`) as they scroll through | Cards, figures, portfolio items, map pins |
 
@@ -49,50 +49,49 @@ A strong section often combines two: media blobs plus a cursor box, linked by a 
 
 For media, every detection tick:
 
-1. **Sample.** Draw the source into a small offscreen canvas, about 160 px wide (keep the aspect ratio). Read it with `getImageData`.
+1. **Sample.** Draw the source into a small offscreen canvas, about 160 px wide (keep the aspect ratio). Read it with `getImageData`. If the `<video>` or `<img>` is still loading, wait for its media events (`loadedmetadata`, `loadeddata`, `load`), measure once dimensions arrive, and never spin while waiting or on load error.
 2. **Score each pixel.**
    - `bright`: luminance `0.2126 R + 0.7152 G + 0.0722 B`.
-   - `motion`: the absolute difference from the previous sample's luminance.
+   - `dark`: inverted luminance `255 - L` (for dark objects on light paper or daylight photos).
+   - `motion`: the absolute difference from the previous sample's luminance. Always drop the previous-frame buffer when scrolled off screen or hidden so returning to a still image never flashes fake motion.
    - `key`: distance from a key colour (for one product colour, or a team kit).
 3. **Threshold** into a mask. Pick the threshold adaptively: the top few percent of scores, with a floor, so a darker video still finds blobs.
-4. **Label connected regions** with a flood fill or a two-pass labeller over the mask (4- or 8-connected).
-5. **Measure** each region: pixel count (area), bounding box, centroid, mean score.
+4. **Label connected regions** with an 8-connected flood fill over the mask.
+5. **Measure** each region: pixel count (area), bounding box, and luminance-weighted sub-pixel centroid (removes downsample stair-stepping).
 6. **Filter**: drop regions under a minimum area (noise) or over a maximum (the whole frame lit), and keep the largest N (6 to 12 reads well).
-7. **Scale** boxes back up to the display size.
+7. **Scale** boxes back up to the display size, updating on element resize (`ResizeObserver`), not only window resize.
 
 Media must be same-origin or served with CORS headers (`crossOrigin="anonymous"` on the `<video>`), or `getImageData` throws. Catch that and fall back to the plain media.
 
-## Tracking: keeping IDs
+## Tracking: keeping IDs and zero lag
 
-Detection alone flickers. Tracking is what makes it feel alive:
+Detection alone flickers, and naive exponential damping falls far behind moving targets:
 
-- Match each new blob to the nearest existing track by centroid, within a maximum distance (about 12% of the frame's diagonal). Greedy nearest-first matching is enough for up to about 12 blobs.
-- A matched track keeps its ID and its age goes up.
-- An unmatched new blob starts a track with the next ID.
-- A track with no match counts lost frames. It holds its box for a few ticks, then fades out. This stops boxes blinking when a blob dims for one frame.
+- **Velocity prediction (alpha-beta tracking):** each matched track estimates its velocity `(vx, vy)` in px/s from consecutive detections.
+- **Match** each new blob to the nearest **predicted** track centre, within `maxDist` (about 12% of the frame's diagonal). This keeps IDs stable even when fast blobs cross paths.
+- **Feed-forward draw:** between detection ticks, advance the target and box by `v * dtSec`, then gently damp residual error (`follow: 0.72`). Moving dots stay locked within ~2 px at 60, 200 and 400 px/s without jittering or snapping.
+- A track with no match decays its velocity and holds its box for `hold` ticks before fading out.
 - IDs only go up. Never reuse one on screen.
 
 ## The look
 
-Use the project's material: its line weight, its accent, its mono or label font. The defaults below are a starting point.
+Use the project's quiet material: thin hairlines, neutral ink, and one restrained accent (never loud yellow tags, never neon, never glow).
 
-- **Boxes:** 1 to 1.25 px lines, square corners. Corner brackets (about 18% of the side, 6 to 14 px) read as tracking more than a full box. A full box at low opacity plus brackets also works.
-- **Centre:** a small crosshair or dot at the centroid.
-- **Labels:** mono, 10 to 11 px (in `rem`), above the box's top-left corner. When labels crowd, one shrinks to its ID, and is dropped if it still collides. Show real values: `ID 07`, `x 412 y 188`, `area 3.2%`, the track's age. Pad numbers so they don't jitter in width (`String(n).padStart(3, '0')` plus `font-variant-numeric: tabular-nums` in DOM labels).
-- **Paths:** link blobs in order of ID, or each to its nearest neighbour. Straight, elbow (90 degrees) or a soft arc, in a thinner or dashed line.
-- **Inside the box (optional):** `inner: 'tint'` lays a faint accent over the region. For an invert, threshold or halftone inside the box, put a second canvas with `mix-blend-mode: difference` (or your own shader) over the media and draw the boxes filled. One effect, used the same way everywhere.
-- **One accent.** No neon, no glow. Light mode is the same drawing printed on paper: ink lines, the accent as a highlighter.
+- **Boxes:** 1 to 1.25 px lines (scaled by `rem`), square corners. Corner brackets (about 18% of the side, 6 to 14 px) read as tracking more than a heavy frame.
+- **Centre:** a small crosshair at the centroid on media blobs (omitted on DOM cards so text stays untouched).
+- **Labels:** mono, scaled with page text (`0.6875rem`), clamped cleanly inside the canvas bounds (flipping below the box near the top edge, clamping left near the right edge) so labels are never cut off. When labels crowd, shrink to the ID, and drop if it still collides. Show real values (`ID 07  x 412 y 188  3.2%`), padded with `padStart` so numbers never jitter.
+- **Paths:** link blobs in order of ID (`chain`) or to nearest neighbour (`nearest`) in a thinner dashed elbow line. On DOM cards, route paths along facing outer edges and clip out box interiors so no line ever crosses card text.
+- **Inside the box (optional):** `inner: 'tint'` lays a faint accent wash inside media boxes. Keep `inner: null` on cards with text.
+- **Both themes:** dark uses crisp light or accent hairlines; light mode is the same technical drawing printed on paper.
 
 ## The feel
 
 The satisfaction rules apply here too ([satisfaction.md](satisfaction.md)).
 
-- **Boxes ease to their targets** with `Math.pow(0.72, dt)` damping on x, y, width and height (the `follow` option). Never snap. This alone moves it from "debug view" to "satisfying".
-- **Draw in:** a new track's brackets grow out from the centroid over about 200 ms.
+- **Draw in:** a new track's brackets grow out from the centroid over ~220 ms.
 - **Fade out:** a lost track fades over its hold frames.
-- **The hand:** the cursor box follows on a spring, a little behind the cursor, and grows slightly while the cursor moves fast (use the energy pattern). On touch, the box appears where the finger lands and fades after release.
-- **Scroll pushes it:** on a scrubbed section, scroll speed can raise the detection threshold's sensitivity or the path's dash speed, so the tracking reacts to the visitor.
-- **It rests:** when the source is a paused video or a still image, detect once, then stop the loop. Wake it on play, scroll or pointer movement.
+- **The hand:** the cursor box follows on a calm continuous-time spring (smooth at 60 to 240 Hz), stays active across mouse clicks, and clears cleanly on `pointerleave` (mouse) or `pointerup` (touch).
+- **It rests:** still images detect once and stop. Paused or broken videos stop. A `<canvas>` source that stops changing drops out of `requestAnimationFrame` automatically and checks lightly on a low-frequency timer, waking the instant pixels change again.
 
 ## Using blob-tracker.js
 
@@ -119,12 +118,12 @@ const tracker = createBlobTracker({
   root,                                   // gets the `track-live` class once it runs
   source: root.querySelector('video'),    // video, image or canvas
   canvas: root.querySelector('.track-layer'),
-  mode: 'bright',                         // 'bright' | 'motion' | 'key'
+  mode: 'bright',                         // 'bright' | 'dark' | 'motion' | 'key'
   maxBlobs: 8,
   pointer: true,                          // track the cursor or finger as well
   links: 'chain',                         // 'chain' | 'nearest' | 'none'
-  color: () => getComputedStyle(root).getPropertyValue('--accent').trim() || '#f5c400',
-  ink: () => getComputedStyle(root).getPropertyValue('--ink').trim() || '#ffffff',
+  color: () => getComputedStyle(root).getPropertyValue('--accent').trim() || '#2563eb',
+  ink: () => getComputedStyle(root).getPropertyValue('--on-accent').trim() || '#ffffff',
 });
 // On theme change:  tracker.setTheme();
 // On unmount:       tracker.destroy();
@@ -134,29 +133,29 @@ Every option, with its default, is documented at the top of the file.
 
 ## Tracking DOM elements
 
-For cards, figures or pins, you don't need pixels. `trackElements` in [blob-tracker.js](../assets/blob-tracker.js) boxes every `[data-track]` element inside a root as it scrolls through, with the same look and feel, and labels it with `data-track-label` or its real position on screen.
+For cards, figures or pins, you don't need pixels. `trackElements` in [blob-tracker.js](../assets/blob-tracker.js) boxes every `[data-track]` element inside a root as it scrolls through, observes added and removed elements (`MutationObserver`), accounts for transformed ancestors and mobile browser address bars (`canvas.getBoundingClientRect()`), and keeps links and labels off the card's text.
 
 ```js
 import { trackElements } from './blob-tracker.js';
-const stop = trackElements({ root: document.querySelector('#work'), canvas: document.querySelector('#work .track-layer') });
+const stop = trackElements({ root: document.querySelector('#work') });
 ```
 
 ## Performance
 
-- Detect on a copy about 160 px wide, at 15 to 30 Hz (`detectHz`). Draw every frame for smooth easing.
+- Detect on a copy about 160 px wide, at 15 to 30 Hz (`detectHz`). Draw every frame while moving for smooth prediction and easing.
 - Use `getContext('2d', { willReadFrequently: true })` on the sampling canvas.
 - Reuse typed arrays between ticks. Don't allocate per pixel.
-- Cap the drawing canvas's pixel ratio at 1.5 to 2.
-- Pause with an `IntersectionObserver` and on `visibilitychange`.
-- Budget: detection under 2 ms per tick on a laptop. `touch_check.mjs` reports the work per frame.
+- Cap the drawing canvas's pixel ratio at 1.5 (`dprCap`).
+- Pause off screen (`IntersectionObserver`), in hidden tabs (`visibilitychange`), and when a canvas stops changing.
+- Budget: detection under 2 ms per tick on a laptop. `touch_check.mjs` reports script time per frame.
 
 ## Fallbacks and accessibility
 
-- **Reduced motion:** run one detection on the current frame, draw it once, and stop. The visitor still sees the idea, still.
+- **Reduced motion:** pause autoplay/looping video, run one detection on the current frame, draw it once, and stop. Also respond live if the visitor toggles reduced motion while the page is open.
 - **No canvas or a CORS failure:** remove the `-live` class. The media stays as plain media.
-- **Phones:** keep it. Media blobs work without a cursor, and the finger gets its own box.
+- **Phones:** keep it. Media blobs work without a cursor, and the finger gets its own box while pressed.
 - The drawing canvas is `aria-hidden="true"`. If the tracking carries meaning, say it in real text nearby.
-- Never cover text the visitor needs to read. Keep boxes off body copy, or dim the layer there.
+- Never draw over text the visitor needs to read.
 
 ## Honesty
 
